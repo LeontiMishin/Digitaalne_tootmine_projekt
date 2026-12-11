@@ -35,8 +35,6 @@ internal static class SqlServerProfileSetup
 /// <summary>Simple one-file Unity to Microsoft SQL Server classroom example.</summary>
 public sealed class SqlServerDirectClient : MonoBehaviour
 {
-    public static bool IsInputActive { get; private set; }
-
 #if NET_4_6
     [SerializeField] private string server = "mail.vk.edu.ee";
     [SerializeField] private string database = "db_Leonti";
@@ -50,21 +48,23 @@ public sealed class SqlServerDirectClient : MonoBehaviour
     private bool connectionWindowVisible = true;
     private CursorLockMode previousCursorLockState;
     private bool previousCursorVisible;
+    private Behaviour playerController;
+    private bool playerControllerWasEnabled;
 
     private void OnEnable()
     {
         previousCursorLockState = Cursor.lockState;
         previousCursorVisible = Cursor.visible;
-        IsInputActive = true;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        playerController = FindFirstObjectByType<FirstPersonController>();
+        playerControllerWasEnabled = playerController != null && playerController.enabled;
+        DisablePlayerControl();
     }
 
     private void OnDisable()
     {
-        IsInputActive = false;
-        Cursor.lockState = previousCursorLockState;
-        Cursor.visible = previousCursorVisible;
+        RestoreCursor();
+        if (playerController != null)
+            playerController.enabled = playerControllerWasEnabled;
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -122,15 +122,27 @@ public sealed class SqlServerDirectClient : MonoBehaviour
         previousCursorLockState = Cursor.lockState;
         previousCursorVisible = Cursor.visible;
         connectionWindowVisible = true;
-        IsInputActive = true;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        DisablePlayerControl();
     }
 
     private void CloseConnectionWindow()
     {
         connectionWindowVisible = false;
-        IsInputActive = false;
+        RestoreCursor();
+        if (playerController != null)
+            playerController.enabled = playerControllerWasEnabled;
+    }
+
+    private void DisablePlayerControl()
+    {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        if (playerController != null)
+            playerController.enabled = false;
+    }
+
+    private void RestoreCursor()
+    {
         Cursor.lockState = previousCursorLockState;
         Cursor.visible = previousCursorVisible;
     }
@@ -151,6 +163,15 @@ public sealed class SqlServerDirectClient : MonoBehaviour
         return builder.ConnectionString;
     }
 
+    private string BuildConnectionString(string databaseName)
+    {
+        var builder = new SqlConnectionStringBuilder(BuildConnectionString())
+        {
+            InitialCatalog = databaseName
+        };
+        return builder.ConnectionString;
+    }
+
     private void TestConnection()
     {
         if (string.IsNullOrWhiteSpace(password))
@@ -162,10 +183,10 @@ public sealed class SqlServerDirectClient : MonoBehaviour
 
         try
         {
-            using (var connection = new SqlConnection(BuildConnectionString()))
+            EnsureDatabaseExists();
+            using (var connection = new SqlConnection(BuildConnectionString(database)))
             {
                 connection.Open();
-                EnsureDatabaseExists(connection);
                 CreateTableIfMissing(connection);
             }
             connected = true;
@@ -181,15 +202,29 @@ public sealed class SqlServerDirectClient : MonoBehaviour
         }
     }
 
-    private void EnsureDatabaseExists(SqlConnection connection)
+    private void EnsureDatabaseExists()
     {
-        const string sql = "SELECT DB_ID(@databaseName);";
+        var databaseName = database.Trim();
+        if (string.IsNullOrWhiteSpace(databaseName) ||
+            databaseName.Length > 128 ||
+            databaseName.IndexOfAny(new[] { '[', ']', ';', '\r', '\n' }) >= 0)
+        {
+            throw new ArgumentException("Database name contains unsupported characters.");
+        }
+
+        const string sql = @"
+IF DB_ID(@databaseName) IS NULL
+BEGIN
+    DECLARE @sql NVARCHAR(MAX) =
+        N'CREATE DATABASE ' + QUOTENAME(@databaseName);
+    EXEC (@sql);
+END;";
+        using (var connection = new SqlConnection(BuildConnectionString("master")))
         using (var command = new SqlCommand(sql, connection))
         {
-            command.Parameters.Add("@databaseName", SqlDbType.NVarChar, 128).Value = database.Trim();
-            var databaseId = command.ExecuteScalar();
-            if (databaseId == null || databaseId == DBNull.Value)
-                throw new InvalidOperationException("Database '" + database + "' does not exist.");
+            command.Parameters.Add("@databaseName", SqlDbType.NVarChar, 128).Value = databaseName;
+            connection.Open();
+            command.ExecuteNonQuery();
         }
     }
 

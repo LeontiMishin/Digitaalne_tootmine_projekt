@@ -35,6 +35,8 @@ internal static class SqlServerProfileSetup
 /// <summary>Simple one-file Unity to Microsoft SQL Server classroom example.</summary>
 public sealed class SqlServerDirectClient : MonoBehaviour
 {
+    public static bool IsInputActive { get; private set; }
+
 #if NET_4_6
     [SerializeField] private string server = "mail.vk.edu.ee";
     [SerializeField] private string database = "db_Leonti";
@@ -45,6 +47,25 @@ public sealed class SqlServerDirectClient : MonoBehaviour
     private string statusMessage = "Enter the SQL password and click Connect.";
     private bool connected;
     private int lastSavedId;
+    private bool connectionWindowVisible = true;
+    private CursorLockMode previousCursorLockState;
+    private bool previousCursorVisible;
+
+    private void OnEnable()
+    {
+        previousCursorLockState = Cursor.lockState;
+        previousCursorVisible = Cursor.visible;
+        IsInputActive = true;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void OnDisable()
+    {
+        IsInputActive = false;
+        Cursor.lockState = previousCursorLockState;
+        Cursor.visible = previousCursorVisible;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void CreateDemoObject()
@@ -59,6 +80,16 @@ public sealed class SqlServerDirectClient : MonoBehaviour
 
     private void OnGUI()
     {
+        if (!connectionWindowVisible)
+        {
+            GUILayout.BeginArea(new Rect(12f, 12f, 300f, 90f), GUI.skin.window);
+            GUILayout.Label("SQL Server connected");
+            if (GUILayout.Button("Change connection", GUILayout.Height(30f)))
+                OpenConnectionWindow();
+            GUILayout.EndArea();
+            return;
+        }
+
         GUILayout.BeginArea(new Rect(12f, 12f, 380f, 340f), GUI.skin.window);
         GUILayout.Label("Unity to Microsoft SQL Server");
         GUILayout.Label("Server");
@@ -84,6 +115,24 @@ public sealed class SqlServerDirectClient : MonoBehaviour
             GUILayout.Label("Last saved row ID: " + lastSavedId);
         GUILayout.Label(statusMessage, GUI.skin.box);
         GUILayout.EndArea();
+    }
+
+    private void OpenConnectionWindow()
+    {
+        previousCursorLockState = Cursor.lockState;
+        previousCursorVisible = Cursor.visible;
+        connectionWindowVisible = true;
+        IsInputActive = true;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void CloseConnectionWindow()
+    {
+        connectionWindowVisible = false;
+        IsInputActive = false;
+        Cursor.lockState = previousCursorLockState;
+        Cursor.visible = previousCursorVisible;
     }
 
     private string BuildConnectionString()
@@ -116,17 +165,31 @@ public sealed class SqlServerDirectClient : MonoBehaviour
             using (var connection = new SqlConnection(BuildConnectionString()))
             {
                 connection.Open();
+                EnsureDatabaseExists(connection);
                 CreateTableIfMissing(connection);
             }
             connected = true;
             statusMessage = "Connected. Table dbo.UnityData is ready.";
             Debug.Log(statusMessage, this);
+            CloseConnectionWindow();
         }
         catch (Exception exception)
         {
             connected = false;
             statusMessage = "Connection failed: " + exception.Message;
             Debug.LogError(statusMessage, this);
+        }
+    }
+
+    private void EnsureDatabaseExists(SqlConnection connection)
+    {
+        const string sql = "SELECT DB_ID(@databaseName);";
+        using (var command = new SqlCommand(sql, connection))
+        {
+            command.Parameters.Add("@databaseName", SqlDbType.NVarChar, 128).Value = database.Trim();
+            var databaseId = command.ExecuteScalar();
+            if (databaseId == null || databaseId == DBNull.Value)
+                throw new InvalidOperationException("Database '" + database + "' does not exist.");
         }
     }
 

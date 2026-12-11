@@ -17,11 +17,15 @@ public class FirstPersonController : MonoBehaviour
     void Start()
     {
         controller = GetComponent<CharacterController>();
-        Cursor.lockState = CursorLockMode.Locked;
+        if (!SqlServerDirectClient.IsInputActive)
+            Cursor.lockState = CursorLockMode.Locked;
     }
 
     void Update()
     {
+        if (SqlServerDirectClient.IsInputActive)
+            return;
+
         // النظر بالماوس
         float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
         float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
